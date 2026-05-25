@@ -18,6 +18,10 @@ if os.path.basename(parent_dir) == "BOT-LW" or os.path.exists(os.path.join(paren
 else:
     KEYS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "keys.json")
 
+# Cấu trúc lưu trữ in-memory để theo dõi các thiết bị đăng nhập và Nhật ký thời gian thực
+LIVE_LOGS = [] # Chứa các phần tử dict: {"time": "...", "key": "...", "hwid": "...", "type": "new"|"old", "message": "..."}
+KEY_HWIDS = {} # key -> list of hwids
+
 def load_keys():
     if os.path.exists(KEYS_FILE):
         try:
@@ -680,6 +684,7 @@ ADMIN_HTML = """<!DOCTYPE html>
                                     <th>Mã Key</th>
                                     <th>Ngày Hết Hạn</th>
                                     <th>Thời Hạn Còn</th>
+                                    <th>Thiết Bị (HWID)</th>
                                     <th>Trạng Thái</th>
                                     <th style="text-align: right;">Thao Tác</th>
                                 </tr>
@@ -688,6 +693,14 @@ ADMIN_HTML = """<!DOCTYPE html>
                                 <!-- Tải động danh sách qua JS -->
                             </tbody>
                         </table>
+                    </div>
+                </div>
+
+                <!-- Real-time Live Log Monitor -->
+                <div class="card">
+                    <h2><i class="fa-solid fa-desktop" style="color: var(--primary);"></i> GIÁM SÁT THỜI GIAN THỰC (LIVE LOG MONITOR)</h2>
+                    <div style="max-height: 250px; overflow-y: auto; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--card-border); border-radius: 10px; padding: 1.25rem; font-family: 'Consolas', monospace; font-size: 0.85rem; line-height: 1.6;" id="logs-container">
+                        <div style="color: var(--text-muted);">Đang kết nối cổng giám sát...</div>
                     </div>
                 </div>
             </div>
@@ -737,11 +750,43 @@ ADMIN_HTML = """<!DOCTYPE html>
     </div>
 
     <script>
-        // Tự động tạo mã ngẫu nhiên khi load trang
+        // Tự động tạo mã ngẫu nhiên và theo dõi real-time khi load trang
         window.onload = function() {
             generateKey();
             fetchKeys();
+            fetchLogs();
+            
+            // Tự động đồng bộ danh sách Key và Nhật ký thời gian thực sau mỗi 3 giây
+            setInterval(() => {
+                fetchKeys();
+                fetchLogs();
+            }, 3000);
         };
+
+        async function fetchLogs() {
+            try {
+                const res = await fetch('/api/logs');
+                const data = await res.json();
+                const container = document.getElementById('logs-container');
+                if (data.length === 0) {
+                    container.innerHTML = `<div style="color: var(--text-muted);">Đang chờ kết nối hoạt động từ Bot...</div>`;
+                    return;
+                }
+                
+                let html = '';
+                data.forEach(log => {
+                    let color = '#9ca3af'; // mặc định xám
+                    if (log.type === 'success') color = 'var(--success)';
+                    if (log.type === 'warning') color = 'var(--error)';
+                    if (log.type === 'info') color = '#38bdf8'; // xanh dương
+                    
+                    html += `<div style="margin-bottom: 0.5rem; color: ${color}; font-weight: 500;">[${log.time}] ${log.message}</div>`;
+                });
+                container.innerHTML = html;
+            } catch (err) {
+                console.error("Lỗi khi tải nhật ký:", err);
+            }
+        }
 
         function showToast(message, isSuccess = true) {
             const toast = document.getElementById('toast');
@@ -794,7 +839,6 @@ ADMIN_HTML = """<!DOCTYPE html>
                 renderKeys(data);
             } catch (err) {
                 console.error("Lỗi khi tải dữ liệu:", err);
-                showToast("Không thể tải danh sách Key!", false);
             }
         }
 
@@ -807,7 +851,7 @@ ADMIN_HTML = """<!DOCTYPE html>
             let expired = 0;
 
             if (keysList.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 3rem;">Chưa có mã kích hoạt nào được tạo.</td></tr>`;
+                tbody.innerHTML = `<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 3rem;">Chưa có mã kích hoạt nào được tạo.</td></tr>`;
             } else {
                 keysList.forEach(item => {
                     total++;
@@ -833,11 +877,22 @@ ADMIN_HTML = """<!DOCTYPE html>
                         remainingText = `${item.days_left} ngày`;
                     }
 
+                    // Tính toán trạng thái các thiết bị đã log
+                    let devicesText = "";
+                    if (!item.hwids || item.hwids.length === 0) {
+                        devicesText = `<span class="badge" style="background: rgba(156, 163, 175, 0.1); color: var(--text-muted);"><i class="fa-solid fa-circle-question"></i> Chưa có máy</span>`;
+                    } else if (item.hwids.length === 1) {
+                        devicesText = `<span class="badge badge-success" title="${item.hwids[0]}"><i class="fa-solid fa-desktop"></i> 1 máy</span>`;
+                    } else {
+                        devicesText = `<span class="badge badge-error" style="animation: pulse-animation 1s infinite; background: rgba(239, 68, 68, 0.2); font-weight: bold; border: 1px solid var(--error);" title="${item.hwids.join(', ')}"><i class="fa-solid fa-triangle-exclamation"></i> ⚠️ ${item.hwids.length} máy!</span>`;
+                    }
+
                     const tr = document.createElement('tr');
                     tr.innerHTML = `
                         <td><span class="key-text">${item.key}</span></td>
                         <td>${item.expiry_str}</td>
                         <td>${remainingText}</td>
+                        <td>${devicesText}</td>
                         <td>${statusBadge}</td>
                         <td style="text-align: right;">
                             <button class="btn-edit" onclick="openExtendModal('${item.key}', '${item.expiry_str}')">
@@ -1051,7 +1106,7 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(ADMIN_HTML.encode('utf-8'))
             return
 
-        # Endpoint 3: API lấy danh sách keys có tính toán ngày còn lại
+        # Endpoint 3: API lấy danh sách keys có tính toán ngày còn lại và danh sách thiết bị
         if path == "/api/keys":
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1065,15 +1120,30 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
             for k, exp in keys_dict.items():
                 status = "active"
                 days_left = 0
-                expiry_str = exp
+                expiry_str = str(exp)
+                json_hwid = ""
 
-                if exp.lower() in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
+                # Hỗ trợ phân tích cả định dạng cũ/mới
+                if isinstance(exp, dict):
+                    expiry_str = exp.get("exp", "forever")
+                    json_hwid = exp.get("hwid", "")
+                else:
+                    val_str = str(exp).strip()
+                    if "|" in val_str:
+                        parts = val_str.split("|")
+                        expiry_str = parts[0].strip()
+                        json_hwid = parts[1].strip()
+                    else:
+                        expiry_str = val_str
+                        json_hwid = ""
+
+                if expiry_str.lower() in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
                     status = "lifetime"
                     days_left = "lifetime"
                     expiry_str = "Vĩnh viễn"
                 else:
                     try:
-                        exp_date = datetime.datetime.strptime(exp, "%Y-%m-%d").date()
+                        exp_date = datetime.datetime.strptime(expiry_str, "%Y-%m-%d").date()
                         if current_date <= exp_date:
                             days_left = (exp_date - current_date).days
                             status = "active"
@@ -1083,17 +1153,32 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                     except ValueError:
                         status = "active"
                         days_left = "lifetime"
+
+                # Hợp nhất HWID trong file và in-memory (Real-time)
+                hwid_list = list(KEY_HWIDS.get(k, []))
+                if json_hwid and json_hwid.upper() not in ["ANY", "NONE", ""]:
+                    if json_hwid.upper() not in hwid_list:
+                        hwid_list.append(json_hwid.upper())
                 
                 response_data.append({
                     "key": k,
                     "expiry_str": expiry_str,
                     "days_left": days_left,
-                    "status": status
+                    "status": status,
+                    "hwids": hwid_list
                 })
             
             # Sắp xếp key hoạt động lên trên, hết hạn xuống dưới
             response_data.sort(key=lambda x: (x['status'] == 'expired', x['key']))
             self.wfile.write(json.dumps(response_data).encode('utf-8'))
+            return
+
+        # Endpoint 4: API lấy Nhật ký đăng nhập thời gian thực (Live Monitoring logs)
+        if path == "/api/logs":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(LIVE_LOGS).encode('utf-8'))
             return
 
         # Fallback 404
@@ -1120,6 +1205,120 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                 self.send_response(303)
                 self.send_header("Location", "/admin?error=1")
                 self.end_headers()
+            return
+
+        # API: Xác thực động và Tự động Khóa HWID (Bypass Auth cho Bot)
+        if path == "/api/verify":
+            content_length = int(self.headers['Content-Length'])
+            post_data = self.rfile.read(content_length)
+            try:
+                payload = json.loads(post_data.decode('utf-8'))
+                key_name = payload.get("key", "").strip()
+                hwid = payload.get("hwid", "").strip()
+
+                if not key_name or not hwid:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Thiếu dữ liệu Key hoặc HWID!"}).encode('utf-8'))
+                    return
+
+                keys_data = load_keys()
+                keys_dict = keys_data.get("KEYS", {})
+
+                if key_name not in keys_dict:
+                    self.send_response(404)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Mã kích hoạt không tồn tại hoặc đã bị khóa!"}).encode('utf-8'))
+                    return
+
+                val = keys_dict[key_name]
+                exp_str = ""
+                bound_hwid = ""
+
+                # Hỗ trợ cả 2 định dạng: Object hoặc String phân tách bằng dấu '|'
+                if isinstance(val, dict):
+                    exp_str = val.get("exp", "forever")
+                    bound_hwid = val.get("hwid", "")
+                else:
+                    val_str = str(val).strip()
+                    if "|" in val_str:
+                        parts = val_str.split("|")
+                        exp_str = parts[0].strip()
+                        bound_hwid = parts[1].strip()
+                    else:
+                        exp_str = val_str
+                        bound_hwid = ""
+
+                # 1. Kiểm tra ngày hết hạn
+                if exp_str.lower() not in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
+                    try:
+                        exp_date = datetime.datetime.strptime(exp_str, "%Y-%m-%d").date()
+                        current_date = datetime.date.today()
+                        if current_date > exp_date:
+                            self.send_response(400)
+                            self.send_header("Content-Type", "application/json; charset=utf-8")
+                            self.end_headers()
+                            self.wfile.write(json.dumps({"success": False, "message": f"Mã đã hết hạn vào ngày {exp_str}!"}).encode('utf-8'))
+                            return
+                    except ValueError:
+                        pass
+
+                # 2. Xử lý ghi nhận thiết bị & Cảnh báo thiết bị mới thời gian thực
+                now_str = datetime.datetime.now().strftime("%H:%M:%S")
+                if key_name not in KEY_HWIDS:
+                    KEY_HWIDS[key_name] = []
+
+                # Tải các HWID đã biết từ keys.json trước
+                if bound_hwid and bound_hwid.upper() not in ["ANY", "NONE", ""]:
+                    for h_part in bound_hwid.split(","):
+                        h_part = h_part.strip().upper()
+                        if h_part and h_part not in KEY_HWIDS[key_name]:
+                            KEY_HWIDS[key_name].append(h_part)
+
+                is_new_device = False
+                if hwid.upper() not in KEY_HWIDS[key_name]:
+                    KEY_HWIDS[key_name].append(hwid.upper())
+                    is_new_device = True
+
+                    # Tự động cập nhật lưu chuỗi HWID (phân tách dấu phẩy) vào keys.json để bảo toàn dữ liệu
+                    new_bound_str = ",".join(KEY_HWIDS[key_name])
+                    keys_data["KEYS"][key_name] = f"{exp_str}|{new_bound_str}"
+                    save_keys(keys_data)
+
+                # Ghi nhận Nhật ký thời gian thực hiển thị trên Dashboard Admin
+                if is_new_device:
+                    devices_count = len(KEY_HWIDS[key_name])
+                    if devices_count > 1:
+                        log_type = "warning"
+                        msg = f"⚠️ PHÁT HIỆN THIẾT BỊ MỚI: Key '{key_name}' đăng nhập máy thứ {devices_count} (HWID mới: {hwid[:8]}...)"
+                    else:
+                        log_type = "success"
+                        msg = f"🚀 Thiết bị đầu tiên kích hoạt: Key '{key_name}' (HWID: {hwid[:8]}...)"
+                else:
+                    log_type = "info"
+                    msg = f"✅ Thiết bị cũ đăng nhập: Key '{key_name}' (HWID: {hwid[:8]}...)"
+
+                LIVE_LOGS.insert(0, {
+                    "time": now_str,
+                    "key": key_name,
+                    "hwid": hwid,
+                    "type": log_type,
+                    "message": msg
+                })
+                if len(LIVE_LOGS) > 50:
+                    LIVE_LOGS.pop()
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": True, "exp": exp_str, "message": "Xác thực thành công!"}).encode('utf-8'))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "message": f"Lỗi hệ thống server: {str(e)}"}).encode('utf-8'))
             return
 
         # Kiểm tra đăng nhập cho tất cả các thao tác ghi dữ liệu API
