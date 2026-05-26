@@ -8,6 +8,14 @@ import random
 import string
 import webbrowser
 
+# --- Helper: Lấy múi giờ Việt Nam (UTC+7) ---
+def get_vn_time():
+    return datetime.datetime.utcnow() + datetime.timedelta(hours=7)
+
+def get_vn_date():
+    return get_vn_time().date()
+# ---------------------------------------------
+
 PORT = int(os.environ.get("PORT", 8000))
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "dunghan123")
 
@@ -750,6 +758,12 @@ ADMIN_HTML = """<!DOCTYPE html>
     </div>
 
     <script>
+        // Helper: Lấy chuỗi định dạng YYYY-MM-DD theo múi giờ địa phương (Việt Nam)
+        function getLocalDateString(d) {
+            const tzOffset = d.getTimezoneOffset() * 60000;
+            return new Date(d.getTime() - tzOffset).toISOString().split('T')[0];
+        }
+
         // Tự động tạo mã ngẫu nhiên và theo dõi real-time khi load trang
         window.onload = function() {
             generateKey();
@@ -825,7 +839,7 @@ ADMIN_HTML = """<!DOCTYPE html>
                 // Tự đặt ngày mặc định là ngày mai
                 const tomorrow = new Date();
                 tomorrow.setDate(tomorrow.getDate() + 1);
-                document.getElementById('custom-date').value = tomorrow.toISOString().split('T')[0];
+                document.getElementById('custom-date').value = getLocalDateString(tomorrow);
             } else {
                 group.style.display = 'none';
             }
@@ -928,7 +942,7 @@ ADMIN_HTML = """<!DOCTYPE html>
                 const days = parseInt(type);
                 const date = new Date();
                 date.setDate(date.getDate() + days);
-                expiry = date.toISOString().split('T')[0];
+                expiry = getLocalDateString(date);
             }
 
             try {
@@ -964,7 +978,7 @@ ADMIN_HTML = """<!DOCTYPE html>
                 // Mặc định là ngày mai
                 const tomorrow = new Date();
                 tomorrow.setDate(tomorrow.getDate() + 1);
-                dateInput.value = tomorrow.toISOString().split('T')[0];
+                dateInput.value = getLocalDateString(tomorrow);
             }
             
             const modal = document.getElementById('extend-modal');
@@ -995,7 +1009,7 @@ ADMIN_HTML = """<!DOCTYPE html>
                 const days = parseInt(preset);
                 const date = new Date();
                 date.setDate(date.getDate() + days);
-                dateInput.value = date.toISOString().split('T')[0];
+                dateInput.value = getLocalDateString(date);
                 showToast(`Đã chọn cộng thêm ${days} ngày!`, true);
             }
         }
@@ -1114,7 +1128,7 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
             
             keys_data = load_keys()
             keys_dict = keys_data.get("KEYS", {})
-            current_date = datetime.date.today()
+            current_date = get_vn_date()
             
             response_data = []
             for k, exp in keys_dict.items():
@@ -1255,7 +1269,7 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                 if exp_str.lower() not in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
                     try:
                         exp_date = datetime.datetime.strptime(exp_str, "%Y-%m-%d").date()
-                        current_date = datetime.date.today()
+                        current_date = get_vn_date()
                         if current_date > exp_date:
                             self.send_response(400)
                             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -1266,7 +1280,7 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                         pass
 
                 # 2. Xử lý ghi nhận thiết bị & Cảnh báo thiết bị mới thời gian thực
-                now_str = datetime.datetime.now().strftime("%H:%M:%S")
+                now_str = get_vn_time().strftime("%H:%M:%S")
                 if key_name not in KEY_HWIDS:
                     KEY_HWIDS[key_name] = []
 
