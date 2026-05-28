@@ -1429,9 +1429,6 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
 
 def run_server():
-    # Khởi tạo keys.json rỗng nếu chưa có
-    if not os.path.exists(KEYS_FILE):
-        save_keys({"KEYS": {}})
 
     Handler = PremiumKeyServerHandler
     # Cho phép tái sử dụng địa chỉ tránh lỗi "Address already in use" khi reset nhanh
@@ -1439,11 +1436,11 @@ def run_server():
     
     with socketserver.TCPServer(("", PORT), Handler) as httpd:
         print("\033[95m======================================================================\033[0m")
-        print("\033[92m[+] SERVER QUẢN TRỊ MÃ KÍCH HOẠT ĐANG CHẠY THÀNH CÔNG!\033[0m")
-        print(f"\033[96m[*] Địa chỉ API cấp key cho Bot: http://127.0.0.1:{PORT}/keys.json\033[0m")
-        print(f"\033[96m[*] Giao diện quản trị Admin Web: http://127.0.0.1:{PORT}/admin\033[0m")
+        print("\033[92m[+] SERVER ADMIN IS RUNNING SUCCESSFULLY!\033[0m")
+        print(f"\033[96m[*] API Endpoint: http://127.0.0.1:{PORT}/keys.json\033[0m")
+        print(f"\033[96m[*] Admin Panel: http://127.0.0.1:{PORT}/admin\033[0m")
         print("\033[95m======================================================================\033[0m")
-        print("[*] Tự động mở trình duyệt đến Admin Panel...")
+        print("[*] Auto-opening Admin Panel...")
         
         # Mở trình duyệt tự động
         webbrowser.open(f"http://127.0.0.1:{PORT}/admin")
@@ -1451,7 +1448,7 @@ def run_server():
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            print("\n[-] Đang tắt server...")
+            print("\n[-] Shutting down server...")
             httpd.shutdown()
 
 if __name__ == "__main__":
