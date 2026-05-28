@@ -1230,7 +1230,8 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                 self.end_headers()
             return
 
-        # API: Xác thực động và Tự động Khóa HWID (Bypass Auth cho Bot)        if path == "/api/secure_login" or path == "/api/verify":
+        # API: Xác thực động và Tự động Khóa HWID (Bypass Auth cho Bot)
+        if path == "/api/secure_login" or path == "/api/verify":
             content_length = int(self.headers['Content-Length'])
             post_data = self.rfile.read(content_length)
             try:
@@ -1272,7 +1273,7 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                         exp_str = val_str
                         bound_hwid = ""
 
-                if exp_str.lower() not in ["forever", "lifetime", "vinhvien", "vĩnh viễn", "vcnh vi.n"]:
+                if exp_str.lower() not in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
                     try:
                         import datetime
                         exp_date = datetime.datetime.strptime(exp_str, "%Y-%m-%d").date()
@@ -1357,4 +1358,346 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(json.dumps({"success": False, "message": f"Loi he thong server: {str(e)}"}).encode('utf-8'))
             return
 
+        if not self.is_authenticated():
+            if path == "/" or path == "/admin":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(LOGIN_HTML.encode('utf-8'))
+                return
+            else:
+                self.send_unauthorized()
+                return
+
+        # Endpoint 2: Giao diện quản trị Admin Panel (Đã đăng nhập)
+        if path == "/" or path == "/admin":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(ADMIN_HTML.encode('utf-8'))
+            return
+
+        # Endpoint 3: API lấy danh sách keys có tính toán ngày còn lại và danh sách thiết bị
+        if path == "/api/keys":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            
+            keys_data = load_keys()
+            keys_dict = keys_data.get("KEYS", {})
+            current_date = get_vn_date()
+            
+            response_data = []
+            for k, exp in keys_dict.items():
+                status = "active"
+                days_left = 0
+                expiry_str = str(exp)
+                json_hwid = ""
+
+                # Hỗ trợ phân tích cả định dạng cũ/mới
+                if isinstance(exp, dict):
+                    expiry_str = exp.get("exp", "forever")
+                    json_hwid = exp.get("hwid", "")
+                else:
+                    val_str = str(exp).strip()
+                    if "|" in val_str:
+                        parts = val_str.split("|")
+                        expiry_str = parts[0].strip()
+                        json_hwid = parts[1].strip()
+                    else:
+                        expiry_str = val_str
+                        json_hwid = ""
+
+                if expiry_str.lower() in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
+                    status = "lifetime"
+                    days_left = "lifetime"
+                    expiry_str = "Vĩnh viễn"
+                else:
+                    try:
+                        exp_date = datetime.datetime.strptime(expiry_str, "%Y-%m-%d").date()
+                        if current_date <= exp_date:
+                            days_left = (exp_date - current_date).days
+                            status = "active"
+                        else:
+                            days_left = 0
+                            status = "expired"
+                    except ValueError:
+                        status = "active"
+                        days_left = "lifetime"
+
+                # Hợp nhất HWID trong file và in-memory (Real-time)
+                hwid_list = list(KEY_HWIDS.get(k, []))
+                if json_hwid and json_hwid.upper() not in ["ANY", "NONE", ""]:
+                    if json_hwid.upper() not in hwid_list:
+                        hwid_list.append(json_hwid.upper())
+                
+                response_data.append({
+                    "key": k,
+                    "expiry_str": expiry_str,
+                    "days_left": days_left,
+                    "status": status,
+                    "hwids": hwid_list
+                })
+            
+            # Sắp xếp key hoạt động lên trên, hết hạn xuống dưới
+            response_data.sort(key=lambda x: (x['status'] == 'expired', x['key']))
+            self.wfile.write(json.dumps(response_data).encode('utf-8'))
+            return
+
+        # Endpoint 4: API lấy Nhật ký đăng nhập thời gian thực (Live Monitoring logs)
+        if path == "/api/logs":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(json.dumps(LIVE_LOGS).encode('utf-8'))
+            return
+
+        # Fallback 404
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+
+        # Đăng nhập hệ thống quản trị
+        if path == "/login":
+            content_length = int(self.headers['Content-Length'])
+            post_data = self.rfile.read(content_length).decode('utf-8')
+            params = urllib.parse.parse_qs(post_data)
+            password = params.get("password", [""])[0]
+            
+            if password == ADMIN_PASSWORD:
+                self.send_response(303)
+                self.send_header("Set-Cookie", "auth=dunghan_authenticated; Path=/; Max-Age=86400; HttpOnly")
+                self.send_header("Location", "/admin")
+                self.end_headers()
+            else:
+                self.send_response(303)
+                self.send_header("Location", "/admin?error=1")
+                self.end_headers()
+            return
+
+        # API: Xác thực động và Tự động Khóa HWID (Bypass Auth cho Bot)
+        if path == "/api/verify":
+            content_length = int(self.headers['Content-Length'])
+            post_data = self.rfile.read(content_length)
+            try:
+                payload = json.loads(post_data.decode('utf-8'))
+                key_name = payload.get("key", "").strip()
+                hwid = payload.get("hwid", "").strip()
+
+                if not key_name or not hwid:
+                    self.send_response(400)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Thiếu dữ liệu Key hoặc HWID!"}).encode('utf-8'))
+                    return
+
+                keys_data = load_keys()
+                keys_dict = keys_data.get("KEYS", {})
+
+                if key_name not in keys_dict:
+                    self.send_response(404)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Mã kích hoạt không tồn tại hoặc đã bị khóa!"}).encode('utf-8'))
+                    return
+
+                val = keys_dict[key_name]
+                exp_str = ""
+                bound_hwid = ""
+
+                # Hỗ trợ cả 2 định dạng: Object hoặc String phân tách bằng dấu '|'
+                if isinstance(val, dict):
+                    exp_str = val.get("exp", "forever")
+                    bound_hwid = val.get("hwid", "")
+                else:
+                    val_str = str(val).strip()
+                    if "|" in val_str:
+                        parts = val_str.split("|")
+                        exp_str = parts[0].strip()
+                        bound_hwid = parts[1].strip()
+                    else:
+                        exp_str = val_str
+                        bound_hwid = ""
+
+                # 1. Kiểm tra ngày hết hạn
+                if exp_str.lower() not in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
+                    try:
+                        exp_date = datetime.datetime.strptime(exp_str, "%Y-%m-%d").date()
+                        current_date = get_vn_date()
+                        if current_date > exp_date:
+                            self.send_response(400)
+                            self.send_header("Content-Type", "application/json; charset=utf-8")
+                            self.end_headers()
+                            self.wfile.write(json.dumps({"success": False, "message": f"Mã đã hết hạn vào ngày {exp_str}!"}).encode('utf-8'))
+                            return
+                    except ValueError:
+                        pass
+
+                # 2. Xử lý ghi nhận thiết bị & Cảnh báo thiết bị mới thời gian thực
+                now_str = get_vn_time().strftime("%H:%M:%S")
+                if key_name not in KEY_HWIDS:
+                    KEY_HWIDS[key_name] = []
+
+                # Tải các HWID đã biết từ keys.json trước
+                if bound_hwid and bound_hwid.upper() not in ["ANY", "NONE", ""]:
+                    for h_part in bound_hwid.split(","):
+                        h_part = h_part.strip().upper()
+                        if h_part and h_part not in KEY_HWIDS[key_name]:
+                            KEY_HWIDS[key_name].append(h_part)
+
+                is_new_device = False
+                if hwid.upper() not in KEY_HWIDS[key_name]:
+                    KEY_HWIDS[key_name].append(hwid.upper())
+                    is_new_device = True
+
+                    # Tự động cập nhật lưu chuỗi HWID (phân tách dấu phẩy) vào keys.json để bảo toàn dữ liệu
+                    new_bound_str = ",".join(KEY_HWIDS[key_name])
+                    keys_data["KEYS"][key_name] = f"{exp_str}|{new_bound_str}"
+                    save_keys(keys_data)
+
+                # Ghi nhận Nhật ký thời gian thực hiển thị trên Dashboard Admin
+                if is_new_device:
+                    devices_count = len(KEY_HWIDS[key_name])
+                    if devices_count > 1:
+                        log_type = "warning"
+                        msg = f"⚠️ PHÁT HIỆN THIẾT BỊ MỚI: Key '{key_name}' đăng nhập máy thứ {devices_count} (HWID mới: {hwid[:8]}...)"
+                    else:
+                        log_type = "success"
+                        msg = f"🚀 Thiết bị đầu tiên kích hoạt: Key '{key_name}' (HWID: {hwid[:8]}...)"
+                else:
+                    log_type = "info"
+                    msg = f"✅ Thiết bị cũ đăng nhập: Key '{key_name}' (HWID: {hwid[:8]}...)"
+
+                LIVE_LOGS.insert(0, {
+                    "time": now_str,
+                    "key": key_name,
+                    "hwid": hwid,
+                    "type": log_type,
+                    "message": msg
+                })
+                if len(LIVE_LOGS) > 50:
+                    LIVE_LOGS.pop()
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({
+                    "success": True, 
+                    "exp": exp_str, 
+                    "payload": CORE_PAYLOAD,
+                    "message": "Xác thực thành công!"
+                }).encode('utf-8'))
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "message": f"Lỗi hệ thống server: {str(e)}"}).encode('utf-8'))
+            return
+
+        # Kiểm tra đăng nhập cho tất cả các thao tác ghi dữ liệu API
+        if not self.is_authenticated():
+            self.send_unauthorized()
+            return
+
+        # API: Thêm/Gia hạn Key
+        if path == "/api/keys":
+            content_length = int(self.headers['Content-Length'])
+            post_data = self.rfile.read(content_length)
+            try:
+                payload = json.loads(post_data.decode('utf-8'))
+                key_name = payload.get("key", "").strip()
+                expiry = payload.get("expiry", "").strip()
+
+                if not key_name or not expiry:
+                    self.send_response(400)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Key name hoặc expiry bị trống"}).encode('utf-8'))
+                    return
+
+                keys_data = load_keys()
+                keys_data["KEYS"][key_name] = expiry
+                
+                if save_keys(keys_data):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": True}).encode('utf-8'))
+                else:
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Không thể ghi dữ liệu"}).encode('utf-8'))
+            except Exception as e:
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "message": str(e)}).encode('utf-8'))
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_DELETE(self):
+        parsed_url = urllib.parse.urlparse(self.path)
+        path = parsed_url.path
+
+        # Kiểm tra đăng nhập cho thao tác xóa API
+        if not self.is_authenticated():
+            self.send_unauthorized()
+            return
+
+        # API: Xóa Key
+        if path == "/api/keys":
+            query = urllib.parse.parse_qs(parsed_url.query)
+            key_name = query.get("key", [""])[0]
+
+            if not key_name:
+                self.send_response(400)
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "message": "Thiếu tham số key"}).encode('utf-8'))
+                return
+
+            keys_data = load_keys()
+            if key_name in keys_data.get("KEYS", {}):
+                del keys_data["KEYS"][key_name]
+                if save_keys(keys_data):
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": True}).encode('utf-8'))
+                    return
+                
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(json.dumps({"success": False, "message": "Key không tồn tại hoặc lỗi ghi tệp"}).encode('utf-8'))
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+def run_server():
+
+    Handler = PremiumKeyServerHandler
+    # Cho phép tái sử dụng địa chỉ tránh lỗi "Address already in use" khi reset nhanh
+    socketserver.TCPServer.allow_reuse_address = True
+    
+    with socketserver.TCPServer(("", PORT), Handler) as httpd:
+        print("\033[95m======================================================================\033[0m")
+        print("\033[92m[+] SERVER ADMIN IS RUNNING SUCCESSFULLY!\033[0m")
+        print(f"\033[96m[*] API Endpoint: http://127.0.0.1:{PORT}/keys.json\033[0m")
+        print(f"\033[96m[*] Admin Panel: http://127.0.0.1:{PORT}/admin\033[0m")
+        print("\033[95m======================================================================\033[0m")
+        print("[*] Auto-opening Admin Panel...")
         
+        # Mở trình duyệt tự động
+        webbrowser.open(f"http://127.0.0.1:{PORT}/admin")
+        
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            print("\n[-] Shutting down server...")
+            httpd.shutdown()
+
+if __name__ == "__main__":
+    run_server()
