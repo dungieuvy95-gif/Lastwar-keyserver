@@ -1342,12 +1342,15 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                 except Exception as e:
                     offline_data = {"status": "error", "message": f"Server thieu offline_payload.json: {e}"}
 
+                MASTER_AES_KEY = "POkPoOiw9VL2U41y0POQC7BjXDE-MBuS3d9hUErJGjo="
+                
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json; charset=utf-8")
                 self.end_headers()
                 self.wfile.write(json.dumps({
                     "success": True, 
                     "exp": exp_str, 
+                    "aes_key": MASTER_AES_KEY,
                     "payload": offline_data,
                     "message": "Xac thuc thanh cong!"
                 }).encode('utf-8'))
