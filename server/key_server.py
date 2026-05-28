@@ -1246,8 +1246,102 @@ class PremiumKeyServerHandler(http.server.BaseHTTPRequestHandler):
                     self.send_response(400)
                     self.send_header("Content-Type", "application/json; charset=utf-8")
                     self.end_headers()
-                    self.wfile.write(json.dumps({"success": False, "message": "Thiếu dữ liệu Key hoặc HWID!"}).encode('utf-8'))
+                    self.wfile.write(json.dumps({"success": False, "message": "Thieu du lieu Key hoac HWID!"}).encode('utf-8'))
                     return
+
+                keys_data = load_keys()
+                keys_dict = keys_data.get("KEYS", {})
+
+                if key_name not in keys_dict:
+                    self.send_response(404)
+                    self.send_header("Content-Type", "application/json; charset=utf-8")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"success": False, "message": "Ma kich hoat khong hop le!"}).encode('utf-8'))
+                    return
+
+                val = keys_dict[key_name]
+                exp_str = ""
+                bound_hwid = ""
+                if isinstance(val, dict):
+                    exp_str = val.get("exp", "forever")
+                    bound_hwid = val.get("hwid", "")
+                else:
+                    val_str = str(val).strip()
+                    if "|" in val_str:
+                        parts = val_str.split("|")
+                        exp_str = parts[0].strip()
+                        bound_hwid = parts[1].strip()
+                    else:
+                        exp_str = val_str
+                        bound_hwid = ""
+
+                # Check expiration
+                if exp_str.lower() not in ["forever", "lifetime", "vinhvien", "vĩnh viễn"]:
+                    try:
+                        import datetime
+                        exp_date = datetime.datetime.strptime(exp_str, "%Y-%m-%d").date()
+                        current_date = (datetime.datetime.utcnow() + datetime.timedelta(hours=7)).date()
+                        if current_date > exp_date:
+                            self.send_response(400)
+                            self.send_header("Content-Type", "application/json; charset=utf-8")
+                            self.end_headers()
+                            self.wfile.write(json.dumps({"success": False, "message": "Key da het han!"}).encode('utf-8'))
+                            return
+                    except Exception as e:
+                        pass
+
+                # Check HWID
+                if bound_hwid and bound_hwid != hwid:
+                    if "," in bound_hwid:
+                        allowed_hwids = [h.strip() for h in bound_hwid.split(",") if h.strip()]
+                        if hwid not in allowed_hwids:
+                            self.send_response(403)
+                            self.send_header("Content-Type", "application/json; charset=utf-8")
+                            self.end_headers()
+                            self.wfile.write(json.dumps({"success": False, "message": "Sai HWID thiet bi!"}).encode('utf-8'))
+                            return
+                    else:
+                        self.send_response(403)
+                        self.send_header("Content-Type", "application/json; charset=utf-8")
+                        self.end_headers()
+                        self.wfile.write(json.dumps({"success": False, "message": "Sai HWID thiet bi!"}).encode('utf-8'))
+                        return
+
+                if not bound_hwid:
+                    keys_dict[key_name] = f"{exp_str}|{hwid}"
+                    save_keys({"KEYS": keys_dict})
+
+                # If authenticated, read the payload from disk on the server!
+                try:
+                    payload_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'offline_payload.json')
+                    with open(payload_path, 'r', encoding='utf-8-sig') as f:
+                        offline_data = json.loads(f.read())
+                    
+                    offline_data['expired_timestamp'] = 2000000000
+                    offline_data['expire'] = 2000000000
+                    offline_data['hwid'] = "BYPASS_HWID_OK"
+                    offline_data['status'] = "success"
+                except Exception as e:
+                    offline_data = {"status": "error", "message": f"Server thieu offline_payload.json: {e}"}
+
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                
+                # We return the ENTIRE modified offline_payload as the payload field
+                self.wfile.write(json.dumps({
+                    "success": True, 
+                    "status": "success",
+                    "exp": exp_str,
+                    "payload": offline_data
+                }).encode('utf-8'))
+                
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.end_headers()
+                self.wfile.write(json.dumps({"success": False, "message": str(e)}).encode('utf-8'))
+            return
 
                 keys_data = load_keys()
                 keys_dict = keys_data.get("KEYS", {})
