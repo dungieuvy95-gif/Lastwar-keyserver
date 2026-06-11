@@ -1,0 +1,6 @@
+services:
+  - type: web
+    name: lastwar-keyserver
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: python key_server.py
