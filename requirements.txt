@@ -1,2 +1,0 @@
-# Requirements for LastWar Key Server
-# No external package is strictly required as we are using native libraries.
